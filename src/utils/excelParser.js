@@ -27,16 +27,30 @@ export function parseDetailsSheet(workbook, sheetName = 'Détails Total') {
     throw new Error('La feuille ne contient pas assez de données.');
   }
 
+  // Try to detect column indexes from header row (ligne 1). Fall back to
+  // previously hard-coded positions for compatibility with older files.
+  const headerRow = rawRows[1].map((h) => (h == null ? '' : String(h).toLowerCase().trim()));
+
+  function findIdx(candidates, fallback) {
+    for (const c of candidates) {
+      const idx = headerRow.indexOf(c);
+      if (idx !== -1) return idx;
+    }
+    return fallback;
+  }
+
   const COL = {
-    designation: 1,
-    date: 2,
-    technicien: 4,
-    machine: 6,
-    qte: 8,
-    prixU: 9,
-    total: 10,
-    fournisseur: 11,
-    famille: 14,
+    designation: findIdx(['designation', 'désignation'], 1),
+    date: findIdx(['date'], 2),
+    technicien: findIdx(['technicien', 'technician'], 4),
+    machine: findIdx(['machine', 'machines'], 6),
+    qte: findIdx(['qté', 'qte', 'quantite', 'quantité'], 8),
+    prixU: findIdx(['prix u', 'prixu', 'prix', 'prix unitaire'], 9),
+    total: findIdx(['total', 'montant'], 10),
+    fournisseur: findIdx(['fournisseur', 'supplier'], 11),
+    famille: findIdx(['famille'], 14),
+    // optional: norme / heures norme (various possible header names)
+    norme: findIdx(['norme', 'norme heure', 'norme_heure', 'heures norme', 'heures_norme', 'heures', 'heures_normales'], -1),
   };
 
   const details = [];
@@ -62,6 +76,7 @@ export function parseDetailsSheet(workbook, sheetName = 'Détails Total') {
     const qte = parseFloat(row[COL.qte]) || 0;
     const prixU = parseFloat(row[COL.prixU]) || 0;
     const total = parseFloat(row[COL.total]) || 0;
+    const normeVal = (COL.norme !== -1) ? parseFloat(row[COL.norme]) || 0 : 0;
 
     // Ignore les lignes de sous-total / lignes vides (ni quantité ni montant)
     if (total === 0 && qte === 0) continue;
@@ -74,6 +89,7 @@ export function parseDetailsSheet(workbook, sheetName = 'Détails Total') {
       qte,
       prixU,
       total,
+      norme: normeVal,
       fournisseur: String(row[COL.fournisseur] || '').trim(),
       famille: String(row[COL.famille] || '').trim(),
     });
@@ -105,6 +121,7 @@ function rankBy(details, getKey, limit) {
 export function calculateSummary(details) {
   const grand_total = details.reduce((sum, d) => sum + d.total, 0);
   const total_qte = details.reduce((sum, d) => sum + d.qte, 0);
+  const total_norme = details.reduce((sum, d) => sum + (d.norme || 0), 0);
   const nb_transactions = details.length;
 
   const dates = details.map((d) => d.date).filter(Boolean).sort();
@@ -136,6 +153,7 @@ export function calculateSummary(details) {
     top_expensive,
     grand_total,
     total_qte,
+    total_norme,
     nb_transactions,
     date_min,
     date_max,
@@ -157,12 +175,21 @@ export function extractMonthlyData(details) {
     const label = new Date(d.date).toLocaleDateString('fr-FR', { year: 'numeric', month: 'long' });
 
     if (!monthlyMap[monthYear]) {
-      monthlyMap[monthYear] = { title: label, total_cons: 0 };
+      monthlyMap[monthYear] = { title: label, total_cons: 0, total_norme: 0 };
     }
     monthlyMap[monthYear].total_cons += d.total;
+    monthlyMap[monthYear].total_norme += (d.norme || 0);
   });
 
   return Object.keys(monthlyMap)
     .sort()
-    .map((key) => monthlyMap[key]);
+    .map((key) => {
+      const item = monthlyMap[key];
+      return {
+        title: item.title,
+        total_cons: item.total_cons,
+        total_norme: item.total_norme,
+        ratio_norme: item.total_norme > 0 ? item.total_cons / item.total_norme : 0,
+      };
+    });
 }
